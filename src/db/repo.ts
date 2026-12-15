@@ -36,6 +36,7 @@ export async function registerPlatformUser(db: AppDb, user: TgUser): Promise<voi
   await db.insert(platformUser).values({
     tgUserId: user.id,
     tgUsername: user.username ?? null,
+    createdAt: utcNowIso(),
   });
 }
 
@@ -79,7 +80,7 @@ export async function insertSystem(
     webhookUrl: string;
   },
 ) {
-  const rows = await db.insert(serviceSystem).values(values).returning();
+  const rows = await db.insert(serviceSystem).values({ ...values, createdAt: utcNowIso() }).returning();
   return rows[0];
 }
 
@@ -155,6 +156,7 @@ export async function registerServiceCustomer(
       nickname,
       isPremium: user.is_premium ?? null,
       lastChatAt: chatAtIso,
+      createdAt: utcNowIso(),
       updatedAt: utcNowIso(),
     })
     .returning();
@@ -310,7 +312,7 @@ export async function insertChatLog(
     messageText: string | null;
   },
 ) {
-  await db.insert(forumChatLog).values(values);
+  await db.insert(forumChatLog).values({ ...values, createdAt: utcNowIso() });
 }
 
 export async function insertMediaPart(
@@ -350,7 +352,7 @@ export async function ensureMediaJob(
     .limit(1);
   if (existing[0]) return { job: existing[0], created: false };
   try {
-    const rows = await db.insert(mediaGroupJob).values(values).returning();
+    const rows = await db.insert(mediaGroupJob).values({ ...values, createdAt: utcNowIso() }).returning();
     return { job: rows[0], created: true };
   } catch (error) {
     const again = await db
@@ -424,7 +426,7 @@ export async function createBroadcastJob(
     totalCount: number;
   },
 ) {
-  const rows = await db.insert(broadcastJob).values(values).returning();
+  const rows = await db.insert(broadcastJob).values({ ...values, createdAt: utcNowIso() }).returning();
   return rows[0];
 }
 
