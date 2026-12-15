@@ -120,6 +120,8 @@ export async function reportProblem(
       headers: {
         Authorization: `Bearer ${config.token}`,
         "Content-Type": "application/json",
+        Accept: "application/json",
+        "User-Agent": "TelegramCustomerService/1.0",
       },
       body: JSON.stringify({ title, body, url: page }),
     });
