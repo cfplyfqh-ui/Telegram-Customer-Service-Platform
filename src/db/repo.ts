@@ -123,19 +123,7 @@ export async function registerServiceCustomer(
     .where(and(eq(serviceCustomer.systemId, systemId), eq(serviceCustomer.tgUserId, user.id)))
     .limit(1);
   if (existing[0]) {
-    await db
-      .update(serviceCustomer)
-      .set({
-        firstName: user.first_name,
-        lastName: user.last_name ?? null,
-        tgUsername: user.username ?? null,
-        isPremium: user.is_premium ?? null,
-        nickname,
-        lastChatAt: chatAtIso,
-        updatedAt: utcNowIso(),
-      })
-      .where(eq(serviceCustomer.id, existing[0].id));
-    return {
+    const next: ServiceCustomerRow = {
       ...existing[0],
       firstName: user.first_name,
       lastName: user.last_name ?? null,
@@ -144,6 +132,23 @@ export async function registerServiceCustomer(
       nickname,
       lastChatAt: chatAtIso,
     };
+    try {
+      await db
+        .update(serviceCustomer)
+        .set({
+          firstName: next.firstName,
+          lastName: next.lastName,
+          tgUsername: next.tgUsername,
+          isPremium: next.isPremium,
+          nickname: next.nickname,
+          lastChatAt: next.lastChatAt,
+          updatedAt: utcNowIso(),
+        })
+        .where(eq(serviceCustomer.id, existing[0].id));
+    } catch (error) {
+      console.error("customer update skipped", error);
+    }
+    return next;
   }
   const rows = await db
     .insert(serviceCustomer)

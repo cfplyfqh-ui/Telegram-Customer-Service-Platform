@@ -9,8 +9,35 @@ const KNOWN: Record<string, string> = {
   "Flood control exceeded": "发送过于频繁，请稍后再试。",
 };
 
+function errorChain(error: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current; depth += 1) {
+    if (typeof current === "string") {
+      parts.push(current);
+      break;
+    }
+    if (typeof current === "object" && current) {
+      const record = current as { message?: unknown; cause?: unknown };
+      if (typeof record.message === "string") parts.push(record.message);
+      current = record.cause;
+      continue;
+    }
+    parts.push(String(current));
+    break;
+  }
+  return parts.join("\n");
+}
+
+export function isDatabaseWriteLimit(error: unknown): boolean {
+  return /row write limit|daily write/i.test(errorChain(error));
+}
+
 export function errorText(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorChain(error);
+  if (isDatabaseWriteLimit(error)) {
+    return "今日数据库写入次数已用完。请等到北京时间 08:00 配额重置，或把 Cloudflare D1 升级到付费计划。";
+  }
   for (const [key, text] of Object.entries(KNOWN)) {
     if (message.includes(key)) return text;
   }
@@ -58,5 +85,9 @@ export async function deleteWebhook(token: string): Promise<void> {
 }
 
 export function missingWebhookMessage(): string {
-  return "尚未配置 WEBHOOK_BASE_URL。请先在 Workers 绑定域名，把 Secret 设为 https://你的域名，然后再执行一次。";
+  return "尚未配置 Webhook 根地址。请在平台设置中填写 https://你的域名，保存后再设置 Webhook。";
+}
+
+export function missingWebhookSecretMessage(): string {
+  return "尚未配置 Webhook 密钥。请在平台设置的「Webhook 密钥」里填写一串随机字符，保存后再设置 Webhook。";
 }

@@ -38,7 +38,7 @@ import {
   type ServiceCustomerRow,
   type ServiceSystemRow,
 } from "../db/repo";
-import { errorText, isTimeout, isTransient, retryAfterSeconds } from "../telegram";
+import { errorText, isDatabaseWriteLimit, isTimeout, isTransient, retryAfterSeconds } from "../telegram";
 import { writeTrainingLog } from "../training";
 
 function userFrom(ctx: Context): TgUser | null {
@@ -369,7 +369,11 @@ async function enforceRateLimit(
     await ctx.reply(text);
     return false;
   }
-  await setLastMessageTime(db, customer.id, now);
+  try {
+    await setLastMessageTime(db, customer.id, now);
+  } catch (error) {
+    console.error("rate limit timestamp skipped", error);
+  }
   return true;
 }
 
@@ -423,16 +427,21 @@ async function forwardU2a(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
 
   try {
     if (msg.media_group_id) {
-      await queueMedia(env, db, {
-        systemId: system.id,
-        chatId: msg.chat.id,
-        messageId: msg.message_id,
-        mediaGroupId: msg.media_group_id,
-        captionHtml: msg.caption ?? null,
-        direction: "u2a",
-        fromChatId: customer.tgUserId,
-        targetId: system.groupId,
-      });
+      try {
+        await queueMedia(env, db, {
+          systemId: system.id,
+          chatId: msg.chat.id,
+          messageId: msg.message_id,
+          mediaGroupId: msg.media_group_id,
+          captionHtml: msg.caption ?? null,
+          direction: "u2a",
+          fromChatId: customer.tgUserId,
+          targetId: system.groupId,
+        });
+      } catch (error) {
+        if (!isDatabaseWriteLimit(error)) throw error;
+        await ctx.api.copyMessage(system.groupId, msg.chat.id, msg.message_id, { message_thread_id: threadId });
+      }
       if (createdTopic) await notifyNewCustomer(ctx.api, system.groupId, threadId);
       return;
     }
@@ -444,21 +453,25 @@ async function forwardU2a(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
       message_thread_id: threadId,
       reply_to_message_id: replyId,
     });
-    await insertMessageMap(db, {
-      systemId: system.id,
-      userChatMessageId: msg.message_id,
-      groupChatMessageId: sent.message_id,
-      userId: customer.tgUserId,
-    });
-    await insertChatLog(db, {
-      systemId: system.id,
-      messageThreadId: threadId,
-      direction: "u2a",
-      fromUserId: customer.tgUserId,
-      fromUsername: customer.tgUsername,
-      messageId: msg.message_id,
-      messageText: msg.text || msg.caption || null,
-    });
+    try {
+      await insertMessageMap(db, {
+        systemId: system.id,
+        userChatMessageId: msg.message_id,
+        groupChatMessageId: sent.message_id,
+        userId: customer.tgUserId,
+      });
+      await insertChatLog(db, {
+        systemId: system.id,
+        messageThreadId: threadId,
+        direction: "u2a",
+        fromUserId: customer.tgUserId,
+        fromUsername: customer.tgUsername,
+        messageId: msg.message_id,
+        messageText: msg.text || msg.caption || null,
+      });
+    } catch (error) {
+      console.error("u2a record failed after delivery", system.botUsername, error);
+    }
     await writeTrainingLog(env, {
       sentAtIso: telegramDateIso(msg.date),
       botUsername: system.botUsername,
@@ -542,16 +555,21 @@ async function forwardA2u(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
 
   try {
     if (msg.media_group_id) {
-      await queueMedia(env, db, {
-        systemId: system.id,
-        chatId: msg.chat.id,
-        messageId: msg.message_id,
-        mediaGroupId: msg.media_group_id,
-        captionHtml: msg.caption ?? null,
-        direction: "a2u",
-        fromChatId: msg.chat.id,
-        targetId: customer.tgUserId,
-      });
+      try {
+        await queueMedia(env, db, {
+          systemId: system.id,
+          chatId: msg.chat.id,
+          messageId: msg.message_id,
+          mediaGroupId: msg.media_group_id,
+          captionHtml: msg.caption ?? null,
+          direction: "a2u",
+          fromChatId: msg.chat.id,
+          targetId: customer.tgUserId,
+        });
+      } catch (error) {
+        if (!isDatabaseWriteLimit(error)) throw error;
+        await ctx.api.copyMessage(customer.tgUserId, msg.chat.id, msg.message_id);
+      }
       return;
     }
     const replyId = msg.reply_to_message
@@ -560,21 +578,25 @@ async function forwardA2u(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
     const sent = await ctx.api.copyMessage(customer.tgUserId, msg.chat.id, msg.message_id, {
       reply_to_message_id: replyId,
     });
-    await insertMessageMap(db, {
-      systemId: system.id,
-      userChatMessageId: sent.message_id,
-      groupChatMessageId: msg.message_id,
-      userId: customer.tgUserId,
-    });
-    await insertChatLog(db, {
-      systemId: system.id,
-      messageThreadId: msg.message_thread_id,
-      direction: "a2u",
-      fromUserId: ctx.from?.id ?? null,
-      fromUsername: ctx.from?.username ?? null,
-      messageId: msg.message_id,
-      messageText: msg.text || msg.caption || null,
-    });
+    try {
+      await insertMessageMap(db, {
+        systemId: system.id,
+        userChatMessageId: sent.message_id,
+        groupChatMessageId: msg.message_id,
+        userId: customer.tgUserId,
+      });
+      await insertChatLog(db, {
+        systemId: system.id,
+        messageThreadId: msg.message_thread_id,
+        direction: "a2u",
+        fromUserId: ctx.from?.id ?? null,
+        fromUsername: ctx.from?.username ?? null,
+        messageId: msg.message_id,
+        messageText: msg.text || msg.caption || null,
+      });
+    } catch (error) {
+      console.error("a2u record failed after delivery", system.botUsername, error);
+    }
     await writeTrainingLog(env, {
       sentAtIso: telegramDateIso(msg.date),
       botUsername: system.botUsername,
