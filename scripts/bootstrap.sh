@@ -10,7 +10,7 @@ npx wrangler r2 bucket create telegram-bot-training || true
 
 cat <<'EOF'
 
-把上面 d1 create 输出的 database_id 写入 wrangler.toml 的 database_id。
+GitHub Action 会自动创建 D1 并写入 database_id，一般不用手工复制。
 然后在 Cloudflare 控制台或用 wrangler secret put 设置：
 
   PLATFORM_BOT_TOKEN

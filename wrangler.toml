@@ -3,7 +3,7 @@ main = "src/index.ts"
 compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]
 
-# 先运行 scripts/bootstrap.sh，把 wrangler d1 create 输出的 database_id 填到下面。
+# 占位编号。GitHub Action 会按 database_name 查找或创建 D1，并在部署前写入真实 database_id。
 [[d1_databases]]
 binding = "DB"
 database_name = "telegram-interactive-bot"
