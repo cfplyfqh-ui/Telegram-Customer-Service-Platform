@@ -28,6 +28,71 @@ export interface Env {
   DELETE_TOPIC_AS_FOREVER_BAN: string;
   DELETE_USER_MESSAGE_ON_CLEAR_CMD: string;
   MESSAGE_INTERVAL: string;
+  TIMEZONE?: string;
+}
+
+export const DEFAULT_TIME_ZONE = "Asia/Shanghai";
+
+export function isValidTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("zh-CN", { timeZone }).format(new Date());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function timeZoneOffsetMinutes(timeZone: string, date = new Date()): number {
+  const zone = isValidTimeZone(timeZone) ? timeZone : DEFAULT_TIME_ZONE;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(date);
+  const value = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? "0");
+  const wall = Date.UTC(value("year"), value("month") - 1, value("day"), value("hour") % 24, value("minute"), value("second"));
+  return Math.round((wall - date.getTime()) / 60_000);
+}
+
+export function formatInTimeZone(value: string | null | undefined, timeZone: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.replace("T", " ").replace(/\.\d+Z$/, "").replace(/Z$/, "");
+  const zone = isValidTimeZone(timeZone) ? timeZone : DEFAULT_TIME_ZONE;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: zone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
+  const hour = get("hour") === "24" ? "00" : get("hour");
+  return `${get("year")}-${get("month")}-${get("day")} ${hour}:${get("minute")}:${get("second")}`;
+}
+
+export function zonedDayStartIso(timeZone: string, daysAgo: number, now = new Date()): string {
+  const offset = timeZoneOffsetMinutes(timeZone, now);
+  const wall = new Date(now.getTime() + offset * 60_000);
+  const start = Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate() - daysAgo);
+  return new Date(start - offset * 60_000).toISOString();
+}
+
+export function zonedDayKey(timeZone: string, daysAgo: number, now = new Date()): string {
+  return formatInTimeZone(zonedDayStartIso(timeZone, daysAgo, now), timeZone).slice(0, 10);
+}
+
+export function sqliteZoneModifier(timeZone: string, now = new Date()): string {
+  const minutes = timeZoneOffsetMinutes(timeZone, now);
+  return `${minutes >= 0 ? "+" : "-"}${Math.abs(minutes)} minutes`;
 }
 
 export function webhookBase(env: Env): string | null {

@@ -1,5 +1,5 @@
 import type { Env } from "./env";
-import { utcNowIso } from "./env";
+import { DEFAULT_TIME_ZONE, isValidTimeZone, utcNowIso } from "./env";
 
 const TEXT_KEYS = [
   "WELCOME_MESSAGE",
@@ -21,6 +21,7 @@ const TEXT_KEYS = [
   "DELETE_USER_MESSAGE_ON_CLEAR_CMD",
   "MESSAGE_INTERVAL",
   "WEBHOOK_BASE_URL",
+  "TIMEZONE",
 ] as const;
 
 const SECRET_KEYS = ["PLATFORM_BOT_TOKEN", "WEBHOOK_SECRET_TOKEN"] as const;
@@ -78,6 +79,12 @@ export async function saveSettings(env: Env, entries: Record<string, string>): P
 
 export function textSettingKeys(): readonly string[] {
   return TEXT_KEYS;
+}
+
+export async function configuredTimeZone(env: Env): Promise<string> {
+  const settings = await readSettings(env);
+  const zone = (settings.TIMEZONE || env.TIMEZONE || DEFAULT_TIME_ZONE).trim();
+  return isValidTimeZone(zone) ? zone : DEFAULT_TIME_ZONE;
 }
 
 export function secretConfigured(settings: SettingMap, env: Env, key: (typeof SECRET_KEYS)[number]): string {

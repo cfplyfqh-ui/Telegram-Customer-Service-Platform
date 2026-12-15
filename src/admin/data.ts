@@ -1,4 +1,6 @@
 import type { Env } from "../env";
+import { sqliteZoneModifier, zonedDayKey, zonedDayStartIso } from "../env";
+import { configuredTimeZone } from "../settings";
 
 export interface SystemSummary {
   id: number;
@@ -77,15 +79,11 @@ async function scalar(env: Env, sql: string, ...params: (string | number)[]): Pr
   return num(row?.n);
 }
 
-function dayKey(offset: number): string {
-  const now = new Date();
-  const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - offset));
-  return day.toISOString().slice(0, 10);
-}
-
 export async function loadDashboard(env: Env): Promise<DashboardData> {
-  const start7 = `${dayKey(6)}T00:00:00.000Z`;
-  const startToday = `${dayKey(0)}T00:00:00.000Z`;
+  const zone = await configuredTimeZone(env);
+  const now = new Date();
+  const start7 = zonedDayStartIso(zone, 6, now);
+  const startToday = zonedDayStartIso(zone, 0, now);
   const [systems, customers, platformUsers, messages, messagesToday, messages7d, verified, customerMessages, staffMessages] =
     await Promise.all([
       scalar(env, "SELECT COUNT(*) AS n FROM service_system"),
@@ -99,14 +97,15 @@ export async function loadDashboard(env: Env): Promise<DashboardData> {
       scalar(env, "SELECT COUNT(*) AS n FROM forum_chat_log WHERE direction = 'a2u'"),
     ]);
   const daily = await env.DB.prepare(
-    "SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n FROM forum_chat_log WHERE created_at >= ?1 GROUP BY day",
+    `SELECT strftime('%Y-%m-%d', replace(substr(created_at, 1, 19), 'T', ' '), ?1) AS day, COUNT(*) AS n
+     FROM forum_chat_log WHERE created_at >= ?2 GROUP BY day`,
   )
-    .bind(start7)
+    .bind(sqliteZoneModifier(zone, now), start7)
     .all<{ day: string; n: number }>();
   const counts = new Map((daily.results ?? []).map((row) => [row.day, num(row.n)]));
   const days = Array.from({ length: 7 }, (_, index) => {
-    const day = dayKey(6 - index);
-    return { day, count: counts.get(day) ?? 0 };
+    const day = zonedDayKey(zone, 6 - index, now);
+    return { day: day.slice(5), count: counts.get(day) ?? 0 };
   });
   const bySystemResult = await env.DB.prepare(
     `SELECT s.id, s.bot_username AS username,

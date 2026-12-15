@@ -5,8 +5,9 @@ import { initPlatformBot, resetServiceWebhooks, setupServiceWebhook } from "../b
 import { createDb, deleteSystem, updateSystemRate, updateSystemVerify, updateSystemWebhook } from "../db/repo";
 import { listNotices, notifyConfig, reportProblem, saveNotifyConfig } from "../notify";
 import { deleteWebhook, errorText, missingWebhookMessage, missingWebhookSecretMessage } from "../telegram";
-import { webhookBase } from "../env";
+import { DEFAULT_TIME_ZONE, formatInTimeZone, isValidTimeZone, webhookBase } from "../env";
 import {
+  configuredTimeZone,
   readSettings,
   resolveEnv,
   saveSettings,
@@ -99,6 +100,7 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
   });
 
   admin.get("/admin", async (c) => {
+    const zone = await configuredTimeZone(c.env);
     const data = await loadDashboard(c.env);
     const cards = [
       ["客服系统", data.systems],
@@ -123,7 +125,8 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
       c,
       "概览",
       "home",
-      `<div class="cards">${cards}</div>
+      `<p class="meta">统计时间：${esc(timeZoneLabel(zone))}，现在 ${esc(formatInTimeZone(new Date().toISOString(), zone))}</p>
+       <div class="cards">${cards}</div>
        <h2>近 7 日消息</h2>${bars(data.days)}
        <h2>各客服机器人</h2>
        <table><thead><tr><th>机器人</th><th>客户</th><th>消息</th></tr></thead><tbody>${rows || `<tr><td colspan="3">还没有客服系统</td></tr>`}</tbody></table>`,
@@ -260,12 +263,13 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
     const page = pageQuery(c.req.query("page"));
     const tab = c.req.query("tab") === "platform" ? "platform" : "customer";
     const systems = await listSystemSummaries(c.env);
+    const clock = await timeFormatter(c.env);
     if (tab === "platform") {
       const data = await listPlatformUsers(c.env, page);
       const rows = data.rows
         .map(
           (user) =>
-            `<tr><td>${esc(user.tg_user_id)}</td><td>${esc(user.tg_username ? `@${user.tg_username}` : "")}</td><td>${esc(user.created_at ?? "")}</td></tr>`,
+            `<tr><td>${esc(user.tg_user_id)}</td><td>${esc(user.tg_username ? `@${user.tg_username}` : "")}</td><td>${esc(clock(user.created_at))}</td></tr>`,
         )
         .join("");
       return render(
@@ -293,7 +297,7 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
           <td>${esc(user.tg_username ? `@${user.tg_username}` : "")}</td>
           <td>@${esc(user.bot_username ?? "")}</td>
           <td>${user.verified ? "已验证" : "未验证"}</td>
-          <td>${esc(user.last_chat_at ?? "")}</td>
+          <td>${esc(clock(user.last_chat_at))}</td>
         </tr>`;
       })
       .join("");
@@ -314,6 +318,7 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
   });
 
   admin.get("/admin/users/:id", async (c) => {
+    const clock = await timeFormatter(c.env);
     const user = await getCustomerDetail(c.env, Number(c.req.param("id")));
     if (!user) return c.text("用户不存在", 404);
     const name = user.nickname || [user.first_name, user.last_name].filter(Boolean).join(" ") || String(user.tg_user_id);
@@ -339,13 +344,14 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
         <tr><th>用户名</th><td>${username}</td></tr>
         <tr><th>客服机器人</th><td><a href="/admin/systems/${user.system_id}">@${esc(user.bot_username ?? "")}</a></td></tr>
         <tr><th>话题</th><td>${esc(user.message_thread_id || "无")} · ${chatLink}</td></tr>
-        <tr><th>最后聊天</th><td>${esc(user.last_chat_at ?? "")}</td></tr>
-        <tr><th>登记时间</th><td>${esc(user.created_at ?? "")}</td></tr>
+        <tr><th>最后聊天</th><td>${esc(clock(user.last_chat_at))}</td></tr>
+        <tr><th>登记时间</th><td>${esc(clock(user.created_at))}</td></tr>
       </tbody></table>`,
     );
   });
 
   admin.get("/admin/chats", async (c) => {
+    const clock = await timeFormatter(c.env);
     const systemId = Number(c.req.query("system") ?? "0") || 0;
     const page = pageQuery(c.req.query("page"));
     const systems = await listSystemSummaries(c.env);
@@ -363,7 +369,7 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
           <td><a href="/admin/chats/${thread.system_id}/${thread.message_thread_id}">${esc(who)}</a></td>
           <td>@${esc(thread.bot_username ?? "")}</td>
           <td>${esc(thread.messages)}</td>
-          <td>${esc(thread.last_at ?? "")}</td>
+          <td>${esc(clock(thread.last_at))}</td>
         </tr>`;
       })
       .join("");
@@ -383,6 +389,7 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
   admin.get("/admin/chats/:systemId/:threadId", async (c) => {
     const systemId = Number(c.req.param("systemId"));
     const threadId = Number(c.req.param("threadId"));
+    const clock = await timeFormatter(c.env);
     const lines = await listThreadMessages(c.env, systemId, threadId);
     const system = await getSystemSummary(c.env, systemId);
     const bubbles = lines
@@ -390,7 +397,7 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
         const staff = line.direction === "a2u";
         const who = staff ? line.from_username || line.from_user_id || "客服" : "客户";
         const text = line.message_text?.trim() || "（非文本或媒体消息）";
-        return `<article class="bubble ${staff ? "staff" : ""}"><div class="meta">${esc(who)} · ${esc(line.created_at ?? "")}</div><div>${esc(text)}</div></article>`;
+        return `<article class="bubble ${staff ? "staff" : ""}"><div class="meta">${esc(who)} · ${esc(clock(line.created_at))}</div><div>${esc(text)}</div></article>`;
       })
       .join("");
     return render(
@@ -400,6 +407,39 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
       `<p class="meta">话题 ${esc(threadId)} · <a href="/admin/chats?system=${systemId}">返回列表</a></p><div class="chat">${bubbles || "<p>这条话题还没有文字记录。</p>"}</div>`,
     );
   });
+}
+
+const TIME_ZONES: { id: string; label: string }[] = [
+  { id: "Asia/Shanghai", label: "北京时间（东八区）" },
+  { id: "Asia/Hong_Kong", label: "香港" },
+  { id: "Asia/Taipei", label: "台北" },
+  { id: "Asia/Tokyo", label: "东京" },
+  { id: "Asia/Singapore", label: "新加坡" },
+  { id: "Asia/Seoul", label: "首尔" },
+  { id: "UTC", label: "协调世界时" },
+  { id: "Europe/London", label: "伦敦" },
+  { id: "Europe/Paris", label: "巴黎" },
+  { id: "America/New_York", label: "纽约" },
+  { id: "America/Los_Angeles", label: "洛杉矶" },
+  { id: "Australia/Sydney", label: "悉尼" },
+];
+
+function timeZoneLabel(zone: string): string {
+  return TIME_ZONES.find((item) => item.id === zone)?.label ?? zone;
+}
+
+function timeZoneOptions(selected: string): string {
+  const zones = TIME_ZONES.some((item) => item.id === selected)
+    ? TIME_ZONES
+    : [{ id: selected, label: selected }, ...TIME_ZONES];
+  return zones
+    .map((item) => `<option value="${esc(item.id)}" ${item.id === selected ? "selected" : ""}>${esc(item.label)}</option>`)
+    .join("");
+}
+
+async function timeFormatter(env: Env): Promise<(value: string | null | undefined) => string> {
+  const zone = await configuredTimeZone(env);
+  return (value) => formatInTimeZone(value, zone);
 }
 
 function userTabs(active: "customer" | "platform"): string {
@@ -418,6 +458,9 @@ async function settingsForm(env: Env): Promise<string> {
     <label>平台机器人 Token<input type="password" name="PLATFORM_BOT_TOKEN" autocomplete="off" placeholder="留空则保持不变"></label>
     <label>Webhook 密钥<input type="password" name="WEBHOOK_SECRET_TOKEN" autocomplete="off" placeholder="留空则保持不变"></label>
     <label>Webhook 根地址<input type="text" name="WEBHOOK_BASE_URL" value="${text("WEBHOOK_BASE_URL")}" placeholder="https://你的域名"></label>
+    <h2>时区</h2>
+    <p class="meta">后台里的时间、今日消息和近 7 日统计都按这个时区计算。默认是北京时间。</p>
+    <label>时区<select name="TIMEZONE">${timeZoneOptions(saved.TIMEZONE || effective.TIMEZONE || DEFAULT_TIME_ZONE)}</select></label>
     <h2>文案</h2>
     <label>欢迎语<textarea name="WELCOME_MESSAGE">${text("WELCOME_MESSAGE")}</textarea></label>
     <label>平台简介（中文）<textarea name="PLATFORM_BOT_DESCRIPTION_ZH">${text("PLATFORM_BOT_DESCRIPTION_ZH")}</textarea></label>
@@ -457,6 +500,9 @@ async function persistSettings(env: Env, form: Record<string, unknown>): Promise
     }
     entries[key] = String(form[key] ?? "");
   }
+  const zone = entries.TIMEZONE.trim() || DEFAULT_TIME_ZONE;
+  if (!isValidTimeZone(zone)) throw new Error("时区无效，请从列表中选择");
+  entries.TIMEZONE = zone;
   const base = entries.WEBHOOK_BASE_URL.trim();
   if (base && !base.startsWith("https://")) throw new Error("Webhook 根地址必须以 https:// 开头");
   entries.WEBHOOK_BASE_URL = base.replace(/\/+$/, "");
@@ -505,12 +551,13 @@ const NOTICE_STATUS: Record<string, string> = {
 };
 
 async function noticesPage(env: Env): Promise<string> {
+  const clock = await timeFormatter(env);
   const config = await notifyConfig(env);
   const rows = await listNotices(env);
   const body = rows
     .map(
       (row) => `<tr>
-        <td>${esc(row.created_at.replace("T", " ").slice(0, 19))}</td>
+        <td>${esc(clock(row.created_at))}</td>
         <td>${esc(NOTICE_STATUS[row.status] ?? row.status)}</td>
         <td>${esc(row.title)}</td>
         <td>${esc(row.body)}</td>
