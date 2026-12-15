@@ -1,0 +1,56 @@
+name = "telegram-interactive-bot"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+# 先运行 scripts/bootstrap.sh，把 wrangler d1 create 输出的 database_id 填到下面。
+[[d1_databases]]
+binding = "DB"
+database_name = "telegram-interactive-bot"
+database_id = "00000000-0000-0000-0000-000000000001"
+migrations_dir = "migrations"
+
+[[queues.producers]]
+binding = "DELAY_QUEUE"
+queue = "telegram-bot-delay"
+
+[[queues.consumers]]
+queue = "telegram-bot-delay"
+max_batch_size = 5
+max_batch_timeout = 1
+max_retries = 5
+
+[[queues.producers]]
+binding = "BROADCAST_QUEUE"
+queue = "telegram-bot-broadcast"
+
+[[queues.consumers]]
+queue = "telegram-bot-broadcast"
+max_batch_size = 1
+max_batch_timeout = 1
+max_retries = 5
+
+[[r2_buckets]]
+binding = "TRAINING_BUCKET"
+bucket_name = "telegram-bot-training"
+
+[vars]
+APP_NAME = "interactive-bot"
+WELCOME_MESSAGE = "你好，请问有什么可以帮助你的吗？"
+SUPER_ADMIN_IDS = ""
+SUPER_ADMIN_USERNAMES = ""
+RATE_LIMIT_MESSAGE_ZH = "请不要频繁发送消息。"
+RATE_LIMIT_MESSAGE_EN = "Please do not send messages too frequently."
+MATH_QUESTION_ZH = "请回答数学题后再进入会话："
+MATH_QUESTION_EN = "Please answer the math question to continue:"
+MATH_WRONG_ZH = "答案错误，请重新尝试。"
+MATH_WRONG_EN = "Wrong answer, please try again."
+MATH_RIGHT_ZH = "验证通过，欢迎进入会话。"
+MATH_RIGHT_EN = "Verified, welcome."
+PLATFORM_BOT_DESCRIPTION_ZH = "免费的客服机器人平台，通过子论坛1对1与客户聊天，支持多客服共同回复，提升效率与转化率。"
+PLATFORM_BOT_DESCRIPTION_EN = "Free customer service robot platform, 1-on-1 chat with customers through sub-forums, support multiple customer service replies to improve efficiency and conversion rate."
+PLATFORM_BOT_BIO = "免费的客服机器人，通过子论坛1对1与客户聊天，支持多客服共同回复，提升效率与转化率。"
+SERVICE_BOT_DESCRIPTION_TEMPLATE = "这是一个在线客服系统，由 @{platform_username} 提供技术支持。"
+DELETE_TOPIC_AS_FOREVER_BAN = "FALSE"
+DELETE_USER_MESSAGE_ON_CLEAR_CMD = "TRUE"
+MESSAGE_INTERVAL = "5"

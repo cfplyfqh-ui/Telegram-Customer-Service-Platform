@@ -1,0 +1,8 @@
+node_modules
+.wrangler
+.wrangler-home
+.bundle-check
+.dev.vars
+dist
+*.sql.tmp
+scripts/import.sql

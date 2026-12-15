@@ -1,0 +1,7 @@
+# 复制为 .dev.vars 后填写。这些值只在本地 wrangler dev 使用。
+# 线上请在 Workers Secrets 中设置，不要提交 .dev.vars。
+
+PLATFORM_BOT_TOKEN=
+WEBHOOK_SECRET_TOKEN=replace-with-a-long-random-string
+WEBHOOK_BASE_URL=
+ADMIN_PASSWORD=change-me-please
