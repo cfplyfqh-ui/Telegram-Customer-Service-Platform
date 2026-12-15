@@ -108,6 +108,15 @@ export const broadcastDelivery = sqliteTable("broadcast_delivery", {
   userId: integer("user_id").notNull(),
 });
 
+export const systemNotice = sqliteTable("system_notice", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  status: text("status").notNull(),
+  detail: text("detail"),
+  createdAt: text("created_at").notNull(),
+});
+
 export const appSetting = sqliteTable("app_setting", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),

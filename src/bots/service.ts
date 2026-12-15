@@ -38,12 +38,21 @@ import {
   type ServiceCustomerRow,
   type ServiceSystemRow,
 } from "../db/repo";
+import { reportProblem } from "../notify";
 import { errorText, isDatabaseWriteLimit, isTimeout, isTransient, retryAfterSeconds } from "../telegram";
 import { writeTrainingLog } from "../training";
 
 function userFrom(ctx: Context): TgUser | null {
   if (!ctx.from) return null;
   return ctx.from;
+}
+
+function reportServiceProblem(env: Env, system: ServiceSystemRow, title: string, error: unknown) {
+  return reportProblem(env, {
+    title,
+    body: `@${system.botUsername}：${errorText(error)}`,
+    key: isDatabaseWriteLimit(error) ? "d1-write" : `${title}:${system.id}`,
+  });
 }
 
 async function safeReply(ctx: Context, text: string, html = false) {
@@ -311,6 +320,7 @@ export function bindServiceBot(bot: Bot, env: Env, system: ServiceSystemRow) {
 
   bot.catch(async (err) => {
     console.error("service handler error", system.botUsername, err.error);
+    await reportServiceProblem(env, system, "客服机器人运行异常", err.error);
     if (isTransient(err.error) || !(err.error instanceof GrammyError)) return;
     const detail = errorText(err.error);
     try {
@@ -440,6 +450,7 @@ async function forwardU2a(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
         });
       } catch (error) {
         if (!isDatabaseWriteLimit(error)) throw error;
+        await reportServiceProblem(env, system, "相册未能写入数据库", error);
         await ctx.api.copyMessage(system.groupId, msg.chat.id, msg.message_id, { message_thread_id: threadId });
       }
       if (createdTopic) await notifyNewCustomer(ctx.api, system.groupId, threadId);
@@ -471,6 +482,7 @@ async function forwardU2a(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
       });
     } catch (error) {
       console.error("u2a record failed after delivery", system.botUsername, error);
+      await reportServiceProblem(env, system, "消息已转发但未能写入数据库", error);
     }
     await writeTrainingLog(env, {
       sentAtIso: telegramDateIso(msg.date),
@@ -501,18 +513,20 @@ async function handleU2aError(
     await safeReply(ctx, "发送过于频繁，请稍后再试。", true);
     return;
   }
-  if (isTimeout(error)) {
-    await safeReply(ctx, "消息发送超时，请稍候再发一次。如客服仍未收到，请重新发送。", true);
-    return;
-  }
-  if (error instanceof GrammyError && error.error_code === 400) {
-    const detail = errorText(error);
-    const raw = error.message.toLowerCase();
-    if (raw.includes("not a forum") || raw.includes("create a topic")) {
-      await safeReply(ctx, `消息暂时无法送达客服。\n\n原因：${htmlEscape(detail)}`, true);
-      await notifyOwner(env, db, system, "消息转发失败", detail);
+    if (isTimeout(error)) {
+      await reportServiceProblem(env, system, "客户消息发送超时", error);
+      await safeReply(ctx, "消息发送超时，请稍候再发一次。如客服仍未收到，请重新发送。", true);
       return;
     }
+    if (error instanceof GrammyError && error.error_code === 400) {
+      const detail = errorText(error);
+      const raw = error.message.toLowerCase();
+      if (raw.includes("not a forum") || raw.includes("create a topic")) {
+        await reportServiceProblem(env, system, "无法创建客服话题", error);
+        await safeReply(ctx, `消息暂时无法送达客服。\n\n原因：${htmlEscape(detail)}`, true);
+        await notifyOwner(env, db, system, "消息转发失败", detail);
+        return;
+      }
     if (flagEnabled(env.DELETE_TOPIC_AS_FOREVER_BAN)) {
       await safeReply(ctx, "发送失败，你的对话已经被客服删除。请联系客服重新打开对话。", true);
     } else {
@@ -523,6 +537,7 @@ async function handleU2aError(
   }
   const detail = errorText(error);
   console.error("u2a forward failed", system.botUsername, error);
+  await reportServiceProblem(env, system, "客户消息转发失败", error);
   await safeReply(ctx, `发送失败：${htmlEscape(detail)}`, true);
   await notifyOwner(env, db, system, "消息转发异常", detail);
 }
@@ -568,6 +583,7 @@ async function forwardA2u(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
         });
       } catch (error) {
         if (!isDatabaseWriteLimit(error)) throw error;
+        await reportServiceProblem(env, system, "相册未能写入数据库", error);
         await ctx.api.copyMessage(customer.tgUserId, msg.chat.id, msg.message_id);
       }
       return;
@@ -596,6 +612,7 @@ async function forwardA2u(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
       });
     } catch (error) {
       console.error("a2u record failed after delivery", system.botUsername, error);
+      await reportServiceProblem(env, system, "消息已转发但未能写入数据库", error);
     }
     await writeTrainingLog(env, {
       sentAtIso: telegramDateIso(msg.date),
@@ -614,6 +631,7 @@ async function forwardA2u(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
       return;
     }
     console.error("a2u forward failed", system.botUsername, error);
+    await reportServiceProblem(env, system, "客服回复转发失败", error);
     await safeReply(ctx, `发送失败: ${errorText(error)}\n`, true);
   }
 }

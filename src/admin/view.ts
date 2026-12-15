@@ -1,6 +1,6 @@
 import { htmlEscape } from "../env";
 
-export type NavKey = "home" | "settings" | "systems" | "users" | "chats";
+export type NavKey = "home" | "settings" | "systems" | "users" | "chats" | "notices";
 
 const NAV: { key: NavKey; href: string; label: string }[] = [
   { key: "home", href: "/admin", label: "概览" },
@@ -8,6 +8,7 @@ const NAV: { key: NavKey; href: string; label: string }[] = [
   { key: "systems", href: "/admin/systems", label: "客服机器人" },
   { key: "users", href: "/admin/users", label: "用户" },
   { key: "chats", href: "/admin/chats", label: "历史会话" },
+  { key: "notices", href: "/admin/notices", label: "系统通知" },
 ];
 
 export function esc(value: unknown): string {

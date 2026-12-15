@@ -3,7 +3,9 @@ import { Bot } from "grammy";
 import type { Env } from "../env";
 import { initPlatformBot, resetServiceWebhooks, setupServiceWebhook } from "../bots/platform";
 import { createDb, deleteSystem, updateSystemRate, updateSystemVerify, updateSystemWebhook } from "../db/repo";
-import { deleteWebhook, errorText } from "../telegram";
+import { listNotices, notifyConfig, reportProblem, saveNotifyConfig } from "../notify";
+import { deleteWebhook, errorText, missingWebhookMessage, missingWebhookSecretMessage } from "../telegram";
+import { webhookBase } from "../env";
 import {
   readSettings,
   resolveEnv,
@@ -141,6 +143,8 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
         return redirectNotice("/admin/settings", message);
       }
       if (action === "reset") {
+        if (!webhookBase(env)) throw new Error(missingWebhookMessage());
+        if (!env.WEBHOOK_SECRET_TOKEN?.trim()) throw new Error(missingWebhookSecretMessage());
         const result = await resetServiceWebhooks(env);
         return redirectNotice(
           "/admin/settings",
@@ -150,6 +154,29 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
       return redirectNotice("/admin/settings", "设置已保存");
     } catch (error) {
       return render(c, "平台设置", "settings", await settingsForm(c.env), errorText(error));
+    }
+  });
+
+  admin.get("/admin/notices", async (c) => render(c, "系统通知", "notices", await noticesPage(c.env)));
+
+  admin.post("/admin/notices", async (c) => {
+    const form = await c.req.parseBody();
+    const action = String(form.action ?? "save");
+    try {
+      await saveNotifyConfig(c.env, String(form.gateway_url ?? ""), String(form.gateway_token ?? ""));
+      const env = await resolveEnv(c.env);
+      if (action === "test") {
+        const message = await reportProblem(env, {
+          title: "系统通知测试",
+          body: "后台手动发送的测试通知。如果收到这条消息，说明通知网关已经接通。",
+          key: `test-${Date.now()}`,
+          force: true,
+        });
+        return redirectNotice("/admin/notices", message);
+      }
+      return redirectNotice("/admin/notices", "通知设置已保存");
+    } catch (error) {
+      return render(c, "系统通知", "notices", await noticesPage(c.env), errorText(error));
     }
   });
 
@@ -468,4 +495,39 @@ function systemForm(system: SystemSummary): string {
     <button class="danger" type="submit" name="action" value="delete">删除客服系统</button>
   </form>
   <p><a href="/admin/chats?system=${system.id}">查看该机器人的历史会话</a> · <a href="/admin/users?system=${system.id}">查看客户</a></p>`;
+}
+
+const NOTICE_STATUS: Record<string, string> = {
+  success: "已送达",
+  partial: "部分渠道失败",
+  failed: "发送失败",
+  skipped: "未发送",
+};
+
+async function noticesPage(env: Env): Promise<string> {
+  const config = await notifyConfig(env);
+  const rows = await listNotices(env);
+  const body = rows
+    .map(
+      (row) => `<tr>
+        <td>${esc(row.created_at.replace("T", " ").slice(0, 19))}</td>
+        <td>${esc(NOTICE_STATUS[row.status] ?? row.status)}</td>
+        <td>${esc(row.title)}</td>
+        <td>${esc(row.body)}</td>
+        <td>${esc(row.detail ?? "")}</td>
+      </tr>`,
+    )
+    .join("");
+  return `<p class="meta">数据库写不进去、转发失败、后台任务失败时，会向通知网关发一条消息。同类问题 5 分钟内只发一次。令牌来源：${config.token ? "已配置" : "未配置"}。</p>
+  <form class="stack" method="post" action="/admin/notices">
+    <label>通知地址<input type="text" name="gateway_url" value="${esc(config.url)}" placeholder="https://notify.dayaya.cc/api/v1/notify"></label>
+    <label>分组令牌<input type="password" name="gateway_token" autocomplete="off" placeholder="留空则保持不变"></label>
+    <div class="row">
+      <button type="submit" name="action" value="save">保存</button>
+      <button class="secondary" type="submit" name="action" value="test">保存并发送测试</button>
+    </div>
+  </form>
+  <h2>最近通知</h2>
+  <table><thead><tr><th>时间</th><th>结果</th><th>标题</th><th>内容</th><th>网关返回</th></tr></thead>
+  <tbody>${body || `<tr><td colspan="5">还没有通知</td></tr>`}</tbody></table>`;
 }

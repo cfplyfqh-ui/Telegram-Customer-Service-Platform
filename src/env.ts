@@ -7,6 +7,8 @@ export interface Env {
   WEBHOOK_SECRET_TOKEN?: string;
   WEBHOOK_BASE_URL?: string;
   ADMIN_PASSWORD?: string;
+  NOTIFY_GATEWAY_URL?: string;
+  NOTIFY_GATEWAY_TOKEN?: string;
   APP_NAME: string;
   WELCOME_MESSAGE: string;
   SUPER_ADMIN_IDS: string;
