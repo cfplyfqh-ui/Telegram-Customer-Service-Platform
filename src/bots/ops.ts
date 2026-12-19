@@ -49,8 +49,18 @@ export async function checkGroupReady(token: string, groupId: number): Promise<[
     }
     const me = await bot.api.getMe();
     const member = await bot.api.getChatMember(groupId, me.id);
-    if (member.status !== "administrator" && member.status !== "member") {
-      return [false, "请先将该客服机器人加入群组并赋予管理员权限后再重试。"];
+    if (member.status === "creator") return [true, ""];
+    if (member.status !== "administrator") {
+      return [
+        false,
+        "客服机器人还不是该群管理员。\n请把它设为管理员，并开启「管理话题」权限，然后点重试。",
+      ];
+    }
+    if (!member.can_manage_topics) {
+      return [
+        false,
+        "客服机器人缺少「管理话题」权限，无法为客户创建会话。\n请打开群组 → 管理员 → 该机器人，开启「管理话题」，然后点重试。",
+      ];
     }
     return [true, ""];
   } catch (error) {

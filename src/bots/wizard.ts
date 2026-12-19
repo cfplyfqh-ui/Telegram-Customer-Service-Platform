@@ -158,7 +158,7 @@ function helpText() {
     "<b>使用说明</b>",
     "1. 新建一个私密超级群，开启话题，布局选择「列表」。",
     "2. 准备一个客服机器人：可以粘贴现有 Token，也可以让平台机器人帮你创建。",
-    "3. 把客服机器人加入群组，并设为管理员。",
+    "3. 把客服机器人加入群组，设为管理员，并开启「管理话题」权限。",
     "4. 回到这里，按按钮完成创建。",
     "",
     "创建完成后，客户私聊客服机器人，消息会进入群组里对应的话题。",
@@ -246,7 +246,7 @@ async function startCreate(ctx: Context, user: TgUser, db: AppDb, edit = false) 
       "<b>创建客服系统 · 准备</b>",
       "开始前请确认：",
       "1. 已新建私密超级群，并开启话题，布局选「列表」",
-      "2. 稍后会把客服机器人拉进该群，并设为管理员",
+      "2. 稍后会把客服机器人拉进该群，设为管理员，并开启「管理话题」",
       "",
       "客服机器人可以现在就准备好，也可以下一步再创建。",
     ].join("\n"),
@@ -358,8 +358,8 @@ async function askInvite(ctx: Context, user: TgUser, db: AppDb, payload: WizardP
     [
       "<b>创建客服系统 · 加入群组</b>",
       `已识别客服机器人 @${htmlEscape(payload.botUsername || "")}`,
-      "请把它加入已开启话题的超级群，并设为管理员。",
-      "完成后点下一步，再选择这个群组。",
+      "请把它加入已开启话题的超级群，设为管理员，并开启「管理话题」权限。",
+      "完成后点下一步，再选择这个群组。权限不足时将无法完成创建。",
     ].join("\n"),
     inline([[btn("已加入，下一步", "c:group")], navRow("c:source")]),
     edit,
@@ -412,7 +412,7 @@ async function askGroup(ctx: Context, user: TgUser, db: AppDb, payload: WizardPa
   );
   await show(
     ctx,
-    "选好群组后我会自动检查话题和机器人是否已在群内。",
+    "选好群组后我会检查话题是否开启，以及机器人是否为管理员并拥有「管理话题」权限。",
     inline([[btn("手动输入群组 ID", "c:gid")], navRow("c:invite")]),
   );
 }
@@ -489,9 +489,10 @@ async function verifyAndConfirm(
     });
     await show(
       ctx,
-      `${htmlEscape(reason)}\n\n修好后可以重新选择群组，或再检查一次。`,
+      `${htmlEscape(reason)}\n\n设置好后点「重试」。权限通过前不会创建客服系统。`,
       inline([
-        [btn("重新选择群组", "c:group"), btn("再检查一次", "c:recheck")],
+        [btn("重试", "c:recheck")],
+        [btn("重新选择群组", "c:group")],
         navRow("c:invite"),
       ]),
     );
@@ -694,7 +695,17 @@ export async function handleWizardCallback(ctx: Context, env: Env) {
       groupId: state.payload.groupId,
     });
     if (!created.ok) {
-      await show(ctx, htmlEscape(created.error), inline([[btn("返回修改", "c:group")], navRow("m:home")]), true);
+      await persist(db, user.id, {
+        flow: "create",
+        step: "group",
+        payload: state.payload,
+      });
+      await show(
+        ctx,
+        `${htmlEscape(created.error)}\n\n设置好后点「重试」。权限通过前不会创建客服系统。`,
+        inline([[btn("重试", "c:recheck")], [btn("重新选择群组", "c:group")], navRow("m:home")]),
+        true,
+      );
       return;
     }
     await clearWizard(db, user.id);
