@@ -1,0 +1,1 @@
+ALTER TABLE service_system ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;

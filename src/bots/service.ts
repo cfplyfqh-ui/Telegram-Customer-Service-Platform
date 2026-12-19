@@ -247,6 +247,10 @@ export function bindServiceBot(bot: Bot, env: Env, system: ServiceSystemRow) {
       const text = lang === "zh" ? env.MATH_RIGHT_ZH : env.MATH_RIGHT_EN;
       await ctx.answerCallbackQuery({ text });
       await ctx.editMessageText(text).catch(() => undefined);
+      if (system.paused) {
+        await ctx.reply("客服暂时停止接待，请稍后再试。");
+        return;
+      }
       const fresh = (await getCustomer(db, system.id, ctx.from.id)) ?? { ...customer, verified: true };
       await deliverPendingAfterVerify(ctx, env, db, system, fresh);
       return;
@@ -261,6 +265,10 @@ export function bindServiceBot(bot: Bot, env: Env, system: ServiceSystemRow) {
     const user = userFrom(ctx);
     if (user && ctx.message) {
       await registerServiceCustomer(db, system.id, user, telegramDateIso(ctx.message.date));
+    }
+    if (system.paused) {
+      await ctx.reply("客服暂时停止接待，请稍后再试。");
+      return;
     }
     await ctx.reply(env.WELCOME_MESSAGE);
   });
@@ -279,6 +287,10 @@ export function bindServiceBot(bot: Bot, env: Env, system: ServiceSystemRow) {
 
   bot.command("broadcast", async (ctx) => {
     if (!inGroup(ctx) || !ctx.message) return;
+    if (system.paused) {
+      await ctx.reply("该客服系统已暂停，暂不能群发。", { parse_mode: "HTML" });
+      return;
+    }
     if (!ctx.message.reply_to_message) {
       await ctx.reply("这条指令需要回复一条消息，被回复的消息将被广播给所有聊过天的用户。", {
         parse_mode: "HTML",
@@ -305,6 +317,7 @@ export function bindServiceBot(bot: Bot, env: Env, system: ServiceSystemRow) {
   });
 
   bot.on("edited_message", async (ctx) => {
+    if (system.paused) return;
     const msg = ctx.editedMessage;
     if (!msg || msg.media_group_id) return;
     if (ctx.chat?.type === "private") {
@@ -316,6 +329,20 @@ export function bindServiceBot(bot: Bot, env: Env, system: ServiceSystemRow) {
 
   bot.on("message", async (ctx) => {
     if (!ctx.message || ctx.message.text?.startsWith("/")) return;
+    if (system.paused) {
+      if (ctx.chat?.type === "private") {
+        await ctx.reply("客服暂时停止接待，请稍后再试。");
+      } else if (
+        inGroup(ctx) &&
+        ctx.message.message_thread_id &&
+        !ctx.message.forum_topic_created &&
+        !ctx.message.forum_topic_closed &&
+        !ctx.message.forum_topic_reopened
+      ) {
+        await ctx.reply("该客服系统已暂停，消息未转发。", { parse_mode: "HTML" });
+      }
+      return;
+    }
     if (ctx.chat?.type === "private") {
       await forwardU2a(ctx, env, db, system);
       return;
@@ -591,6 +618,11 @@ async function forwardU2a(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
   const customer = await registerServiceCustomer(db, system.id, user, telegramDateIso(msg.date));
   if (!(await enforceVerification(ctx, env, db, system, customer))) return;
   if (!(await enforceRateLimit(ctx, env, db, system, customer))) return;
+
+  const latest = (await getCustomer(db, system.id, user.id)) ?? customer;
+  if (parsePendingMessages(latest.pendingMessageIds).length) {
+    await deliverPendingAfterVerify(ctx, env, db, system, latest);
+  }
 
   const topic = await ensureCustomerTopic(ctx, env, db, system, customer, user);
   if (!topic) return;

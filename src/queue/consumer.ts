@@ -44,7 +44,7 @@ async function sendMediaGroup(env: Env, jobId: number) {
   try {
     const system = await getSystem(db, job.systemId);
     const parts = await listMediaParts(db, job);
-    if (!system || !parts.length) {
+    if (!system || !parts.length || system.paused) {
       await finishMediaJob(db, jobId, "done");
       return;
     }
@@ -132,7 +132,7 @@ export async function handleBroadcastMessage(message: BroadcastMessage, env: Env
   const job = await getBroadcastJob(db, message.jobId);
   if (!job || job.status === "done") return;
   const system = await getSystem(db, job.systemId);
-  if (!system) {
+  if (!system || system.paused) {
     await finishBroadcastJob(db, job.id, job.successCount, job.failedCount);
     return;
   }

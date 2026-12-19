@@ -105,6 +105,10 @@ export async function updateSystemVerify(db: AppDb, id: number, enabled: boolean
   await db.update(serviceSystem).set({ verifyEnabled: enabled }).where(eq(serviceSystem.id, id));
 }
 
+export async function updateSystemPaused(db: AppDb, id: number, paused: boolean) {
+  await db.update(serviceSystem).set({ paused }).where(eq(serviceSystem.id, id));
+}
+
 export async function getWizard(db: AppDb, tgUserId: number) {
   const rows = await db.select().from(platformWizard).where(eq(platformWizard.tgUserId, tgUserId)).limit(1);
   return rows[0] ?? null;

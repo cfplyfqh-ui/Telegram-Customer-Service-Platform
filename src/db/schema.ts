@@ -15,6 +15,7 @@ export const serviceSystem = sqliteTable("service_system", {
   groupId: integer("group_id").notNull(),
   rateLimitSeconds: integer("rate_limit_seconds").notNull().default(5),
   verifyEnabled: integer("verify_enabled", { mode: "boolean" }).notNull().default(true),
+  paused: integer("paused", { mode: "boolean" }).notNull().default(false),
   webhookUrl: text("webhook_url"),
   ownerAlertAt: integer("owner_alert_at").notNull().default(0),
   createdAt: text("created_at"),

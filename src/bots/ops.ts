@@ -8,6 +8,7 @@ import {
   getSystemByUsername,
   insertSystem,
   listSystems,
+  updateSystemPaused,
   updateSystemRate,
   updateSystemVerify,
   updateSystemWebhook,
@@ -134,6 +135,10 @@ export async function changeSystemRate(db: AppDb, systemId: number, seconds: num
 
 export async function changeSystemVerify(db: AppDb, systemId: number, enabled: boolean): Promise<void> {
   await updateSystemVerify(db, systemId, enabled);
+}
+
+export async function changeSystemPaused(db: AppDb, systemId: number, paused: boolean): Promise<void> {
+  await updateSystemPaused(db, systemId, paused);
 }
 
 export async function resetSystemWebhook(env: Env, db: AppDb, system: ServiceSystemRow): Promise<string> {

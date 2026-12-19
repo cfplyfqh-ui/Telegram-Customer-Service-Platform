@@ -15,6 +15,7 @@ import {
 } from "../db/repo";
 import { errorText } from "../telegram";
 import {
+  changeSystemPaused,
   changeSystemRate,
   changeSystemVerify,
   checkGroupReady,
@@ -24,7 +25,6 @@ import {
   loadManagedSystem,
   removeServiceSystem,
   resetAllServiceWebhooks,
-  resetSystemWebhook,
   suggestedManagedUsername,
 } from "./ops";
 
@@ -179,7 +179,8 @@ async function sendHome(ctx: Context, env: Env, user: TgUser, db: AppDb, edit = 
 }
 
 function systemLabel(system: ServiceSystemRow) {
-  return `@${system.botUsername} · 验证${system.verifyEnabled ? "开" : "关"} · ${system.rateLimitSeconds}秒`;
+  const paused = system.paused ? " · 已暂停" : "";
+  return `@${system.botUsername} · 验证${system.verifyEnabled ? "开" : "关"} · ${system.rateLimitSeconds}秒${paused}`;
 }
 
 async function groupTitleOf(system: ServiceSystemRow): Promise<string> {
@@ -197,15 +198,17 @@ function detailText(system: ServiceSystemRow, groupTitle: string) {
     `<b>@${htmlEscape(system.botUsername)}</b>`,
     `ID：${system.id}`,
     `群组：${htmlEscape(groupTitle)}`,
+    `群组 ID：${system.groupId}`,
     `发言间隔：${system.rateLimitSeconds} 秒`,
     `会话验证：${system.verifyEnabled ? "开" : "关"}`,
+    `状态：${system.paused ? "已暂停" : "运行中"}`,
   ].join("\n");
 }
 
-function detailKeyboard(systemId: number) {
+function detailKeyboard(system: ServiceSystemRow) {
   return inline([
-    [btn("修改发言间隔", `s:${systemId}:rate`), btn("开关会话验证", `s:${systemId}:v`)],
-    [btn("重置 Webhook", `s:${systemId}:w`), btn("删除", `s:${systemId}:d`)],
+    [btn("修改发言间隔", `s:${system.id}:rate`), btn("开关会话验证", `s:${system.id}:v`)],
+    [btn(system.paused ? "恢复" : "暂停", `s:${system.id}:p`), btn("删除", `s:${system.id}:d`)],
     [btn("返回列表", "m:list"), btn("主菜单", "m:home")],
   ]);
 }
@@ -244,7 +247,7 @@ async function renderDetail(ctx: Context, env: Env, user: TgUser, db: AppDb, sys
     return;
   }
   await persist(db, user.id, { flow: "manage", step: "detail", payload: { systemId } });
-  await show(ctx, detailText(loaded.system, await groupTitleOf(loaded.system)), detailKeyboard(systemId), edit);
+  await show(ctx, detailText(loaded.system, await groupTitleOf(loaded.system)), detailKeyboard(loaded.system), edit);
 }
 
 async function startCreate(ctx: Context, user: TgUser, db: AppDb, edit = false) {
@@ -777,7 +780,7 @@ export async function handleWizardCallback(ctx: Context, env: Env) {
     await renderDetail(ctx, env, user, db, Number(detail[1]), true);
     return;
   }
-  const action = data.match(/^s:(\d+):(rate|rc|v|w|wok|d|dok|r:\d+)$/);
+  const action = data.match(/^s:(\d+):(rate|rc|v|p|d|dok|r:\d+)$/);
   if (!action) return;
   const systemId = Number(action[1]);
   const loaded = await loadManagedSystem(env, db, user, systemId);
@@ -816,23 +819,9 @@ export async function handleWizardCallback(ctx: Context, env: Env) {
     await renderDetail(ctx, env, user, db, system.id, true);
     return;
   }
-  if (kind === "w") {
-    await persist(db, user.id, { flow: "manage", step: "webhook", payload: { systemId } });
-    await show(
-      ctx,
-      `确认重新设置 @${htmlEscape(system.botUsername)} 的 Webhook？`,
-      inline([[btn("确认重置", `s:${systemId}:wok`)], [btn("返回", `s:${systemId}`)]]),
-      true,
-    );
-    return;
-  }
-  if (kind === "wok") {
-    try {
-      await resetSystemWebhook(env, db, system);
-      await renderDetail(ctx, env, user, db, system.id, true);
-    } catch (error) {
-      await show(ctx, `Webhook 设置失败：${htmlEscape(errorText(error))}`, detailKeyboard(system.id), true);
-    }
+  if (kind === "p") {
+    await changeSystemPaused(db, system.id, !system.paused);
+    await renderDetail(ctx, env, user, db, system.id, true);
     return;
   }
   if (kind === "d") {
