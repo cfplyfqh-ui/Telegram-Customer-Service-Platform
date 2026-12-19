@@ -182,14 +182,23 @@ function systemLabel(system: ServiceSystemRow) {
   return `@${system.botUsername} · 验证${system.verifyEnabled ? "开" : "关"} · ${system.rateLimitSeconds}秒`;
 }
 
-function detailText(system: ServiceSystemRow) {
+async function groupTitleOf(system: ServiceSystemRow): Promise<string> {
+  try {
+    const chat = await new Bot(system.botToken).api.getChat(system.groupId);
+    if ("title" in chat && chat.title) return chat.title;
+  } catch (error) {
+    console.warn("read group title failed", system.botUsername, error);
+  }
+  return String(system.groupId);
+}
+
+function detailText(system: ServiceSystemRow, groupTitle: string) {
   return [
     `<b>@${htmlEscape(system.botUsername)}</b>`,
     `ID：${system.id}`,
-    `群组：${system.groupId}`,
+    `群组：${htmlEscape(groupTitle)}`,
     `发言间隔：${system.rateLimitSeconds} 秒`,
     `会话验证：${system.verifyEnabled ? "开" : "关"}`,
-    `Webhook：${system.webhookUrl ? "已设置" : "未设置"}`,
   ].join("\n");
 }
 
@@ -235,7 +244,7 @@ async function renderDetail(ctx: Context, env: Env, user: TgUser, db: AppDb, sys
     return;
   }
   await persist(db, user.id, { flow: "manage", step: "detail", payload: { systemId } });
-  await show(ctx, detailText(loaded.system), detailKeyboard(systemId), edit);
+  await show(ctx, detailText(loaded.system, await groupTitleOf(loaded.system)), detailKeyboard(systemId), edit);
 }
 
 async function startCreate(ctx: Context, user: TgUser, db: AppDb, edit = false) {
