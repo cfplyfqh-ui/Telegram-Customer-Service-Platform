@@ -201,7 +201,7 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
       c,
       "客服机器人",
       "systems",
-      `<table><thead><tr><th>机器人</th><th>群组</th><th>客户</th><th>消息</th><th>限速</th><th>验证</th></tr></thead><tbody>${rows || `<tr><td colspan="6">还没有客服系统。可在平台机器人里使用 /create 创建。</td></tr>`}</tbody></table>`,
+      `<table><thead><tr><th>机器人</th><th>群组</th><th>客户</th><th>消息</th><th>限速</th><th>验证</th></tr></thead><tbody>${rows || `<tr><td colspan="6">还没有客服系统。可在平台机器人里按步骤创建。</td></tr>`}</tbody></table>`,
     );
   });
 

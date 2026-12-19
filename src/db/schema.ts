@@ -122,3 +122,12 @@ export const appSetting = sqliteTable("app_setting", {
   value: text("value").notNull(),
   updatedAt: text("updated_at"),
 });
+
+export const platformWizard = sqliteTable("platform_wizard", {
+  tgUserId: integer("tg_user_id").primaryKey(),
+  flow: text("flow").notNull(),
+  step: text("step").notNull(),
+  payload: text("payload").notNull().default("{}"),
+  updatedAt: text("updated_at").notNull(),
+  expiresAt: text("expires_at").notNull(),
+});

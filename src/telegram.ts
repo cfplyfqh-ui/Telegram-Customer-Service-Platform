@@ -5,7 +5,7 @@ const KNOWN: Record<string, string> = {
     "客服群组未开启话题功能。请在群组设置中开启「话题」后重试，或联系系统创建者更新群组配置。",
   CHAT_WRITE_FORBIDDEN: "机器人在客服群组中没有发送消息权限，请检查管理员权限。",
   "Not enough rights to create a topic": "机器人没有「管理话题」权限，请在群组管理员设置中开启。",
-  "Group migrated to supergroup": "群组已升级，请使用新的 group_id 重新 /create。",
+  "Group migrated to supergroup": "群组已升级，请用新的群组重新创建客服系统。",
   "Flood control exceeded": "发送过于频繁，请稍后再试。",
 };
 
@@ -62,7 +62,12 @@ export function isTransient(error: unknown): boolean {
   return isTimeout(error);
 }
 
-export async function setWebhook(token: string, url: string, secret: string): Promise<void> {
+export async function setWebhook(
+  token: string,
+  url: string,
+  secret: string,
+  allowedUpdates?: string[],
+): Promise<void> {
   const response = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -70,6 +75,7 @@ export async function setWebhook(token: string, url: string, secret: string): Pr
       url,
       secret_token: secret,
       drop_pending_updates: false,
+      ...(allowedUpdates ? { allowed_updates: allowedUpdates } : {}),
     }),
   });
   const data = (await response.json()) as { ok?: boolean; description?: string };

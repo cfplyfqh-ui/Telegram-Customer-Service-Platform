@@ -10,6 +10,7 @@ import {
   mediaGroupMessage,
   messageMap,
   platformUser,
+  platformWizard,
   serviceCustomer,
   serviceSystem,
 } from "./schema";
@@ -25,6 +26,7 @@ export type ServiceSystemRow = typeof serviceSystem.$inferSelect;
 export type ServiceCustomerRow = typeof serviceCustomer.$inferSelect;
 export type MediaGroupJobRow = typeof mediaGroupJob.$inferSelect;
 export type BroadcastJobRow = typeof broadcastJob.$inferSelect;
+export type PlatformWizardRow = typeof platformWizard.$inferSelect;
 
 export async function registerPlatformUser(db: AppDb, user: TgUser): Promise<void> {
   const existing = await db
@@ -101,6 +103,41 @@ export async function updateSystemRate(db: AppDb, id: number, seconds: number) {
 
 export async function updateSystemVerify(db: AppDb, id: number, enabled: boolean) {
   await db.update(serviceSystem).set({ verifyEnabled: enabled }).where(eq(serviceSystem.id, id));
+}
+
+export async function getWizard(db: AppDb, tgUserId: number) {
+  const rows = await db.select().from(platformWizard).where(eq(platformWizard.tgUserId, tgUserId)).limit(1);
+  return rows[0] ?? null;
+}
+
+export async function saveWizard(
+  db: AppDb,
+  values: {
+    tgUserId: number;
+    flow: string;
+    step: string;
+    payload: string;
+    expiresAt: string;
+  },
+) {
+  const updatedAt = utcNowIso();
+  await db
+    .insert(platformWizard)
+    .values({ ...values, updatedAt })
+    .onConflictDoUpdate({
+      target: platformWizard.tgUserId,
+      set: {
+        flow: values.flow,
+        step: values.step,
+        payload: values.payload,
+        updatedAt,
+        expiresAt: values.expiresAt,
+      },
+    });
+}
+
+export async function clearWizard(db: AppDb, tgUserId: number) {
+  await db.delete(platformWizard).where(eq(platformWizard.tgUserId, tgUserId));
 }
 
 export async function claimOwnerAlert(db: AppDb, system: ServiceSystemRow, force: boolean) {

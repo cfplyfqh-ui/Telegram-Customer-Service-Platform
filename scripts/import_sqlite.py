@@ -14,6 +14,17 @@ DEFAULT_USERS = REPO_ROOT / "users"
 DEFAULT_OUT = SCRIPT_DIR / "import.sql"
 
 
+def normalize_time(value: object) -> object:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if len(text) == 19 and text[4] == "-" and text[10] == " ":
+        return f"{text[:10]}T{text[11:]}.000Z"
+    if text.endswith("+00:00") and len(text) >= 25 and text[10] == "T":
+        return f"{text[:19]}.000Z"
+    return text
+
+
 def sql_literal(value: object) -> str:
     if value is None:
         return "NULL"
@@ -54,6 +65,9 @@ def emit_inserts(
         record = dict(zip(picked, row))
         if transform:
             record = transform(record)
+        for column in ("created_at", "updated_at", "last_chat_at"):
+            if column in record:
+                record[column] = normalize_time(record[column])
         columns = list(record.keys())
         values = ", ".join(sql_literal(record[column]) for column in columns)
         lines.append(
@@ -92,7 +106,7 @@ def main() -> int:
         return 1
 
     conn = sqlite3.connect(db_path)
-    statements = ["BEGIN;"]
+    statements: list[str] = []
     statements += emit_inserts(
         conn,
         "platform_user",
@@ -134,15 +148,6 @@ def main() -> int:
     )
     statements += emit_inserts(
         conn,
-        "media_group_message",
-        ["id", "system_id", "chat_id", "message_id", "media_group_id", "is_header", "caption_html"],
-        transform=lambda record: {
-            **record,
-            "media_group_id": str(record["media_group_id"]),
-        },
-    )
-    statements += emit_inserts(
-        conn,
         "forum_status",
         ["id", "system_id", "chat_id", "message_thread_id", "status"],
     )
@@ -178,15 +183,12 @@ def main() -> int:
                 "UPDATE service_customer SET "
                 f"nickname = {sql_literal(nickname)}, "
                 f"last_broadcast = {sql_literal(last_broadcast or '-')}, "
-                f"last_chat_at = {sql_literal(last_chat_at)} "
+                f"last_chat_at = {sql_literal(normalize_time(last_chat_at))} "
                 f"WHERE system_id = {int(system_id)} AND tg_user_id = {int(user_id)};"
             )
-    statements.append("COMMIT;")
     out_path.write_text("\n".join(statements) + "\n", encoding="utf-8")
-    print(f"已写入 {out_path} ，共 {len(statements) - 2} 条数据语句。")
-    print(
-        "导入空的远程 D1：npx wrangler d1 execute telegram-interactive-bot --remote --file=scripts/import.sql"
-    )
+    print(f"已写入 {out_path} ，共 {len(statements)} 条数据语句。")
+    print("下一步：node scripts/import-remote.mjs")
     return 0
 
 
