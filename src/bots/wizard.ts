@@ -196,7 +196,6 @@ async function groupTitleOf(system: ServiceSystemRow): Promise<string> {
 function detailText(system: ServiceSystemRow, groupTitle: string) {
   return [
     `<b>@${htmlEscape(system.botUsername)}</b>`,
-    `ID：${system.id}`,
     `群组：${htmlEscape(groupTitle)}`,
     `群组 ID：${system.groupId}`,
     `发言间隔：${system.rateLimitSeconds} 秒`,
