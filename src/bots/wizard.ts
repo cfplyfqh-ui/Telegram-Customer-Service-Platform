@@ -712,7 +712,7 @@ export async function handleWizardCallback(ctx: Context, env: Env) {
     await show(
       ctx,
       [
-        "客服系统创建成功，Webhook 已启用。",
+        "大功告成！你的客服机器人已创建成功。",
         `请向 @${htmlEscape(created.system.botUsername)} 发送消息进行测试。`,
       ].join("\n"),
       inline([
