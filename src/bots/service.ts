@@ -25,6 +25,9 @@ import {
   insertChatLog,
   insertMediaPart,
   insertMessageMap,
+  appendPendingMessage,
+  clearPendingMessages,
+  parsePendingMessages,
   registerServiceCustomer,
   setCustomerThread,
   setForumStatus,
@@ -244,6 +247,8 @@ export function bindServiceBot(bot: Bot, env: Env, system: ServiceSystemRow) {
       const text = lang === "zh" ? env.MATH_RIGHT_ZH : env.MATH_RIGHT_EN;
       await ctx.answerCallbackQuery({ text });
       await ctx.editMessageText(text).catch(() => undefined);
+      const fresh = (await getCustomer(db, system.id, ctx.from.id)) ?? { ...customer, verified: true };
+      await deliverPendingAfterVerify(ctx, env, db, system, fresh);
       return;
     }
     const text = lang === "zh" ? env.MATH_WRONG_ZH : env.MATH_WRONG_EN;
@@ -340,6 +345,14 @@ async function enforceVerification(
   customer: ServiceCustomerRow,
 ) {
   if (!system.verifyEnabled || customer.verified) return true;
+  if (ctx.message) {
+    await appendPendingMessage(db, customer, {
+      messageId: ctx.message.message_id,
+      mediaGroupId: ctx.message.media_group_id,
+      text: ctx.message.text || ctx.message.caption || null,
+      date: ctx.message.date,
+    });
+  }
   const { question, correct, answers } = buildMathQuestion();
   await setVerifyAnswer(db, customer.id, correct);
   const tip = langCode(ctx.from) === "zh" ? env.MATH_QUESTION_ZH : env.MATH_QUESTION_EN;
@@ -387,14 +400,14 @@ async function enforceRateLimit(
   return true;
 }
 
-async function forwardU2a(ctx: Context, env: Env, db: AppDb, system: ServiceSystemRow) {
-  const msg = ctx.message;
-  const user = userFrom(ctx);
-  if (!msg || !user) return;
-  const customer = await registerServiceCustomer(db, system.id, user, telegramDateIso(msg.date));
-  if (!(await enforceVerification(ctx, env, db, system, customer))) return;
-  if (!(await enforceRateLimit(ctx, env, db, system, customer))) return;
-
+async function ensureCustomerTopic(
+  ctx: Context,
+  env: Env,
+  db: AppDb,
+  system: ServiceSystemRow,
+  customer: ServiceCustomerRow,
+  user: TgUser,
+): Promise<{ threadId: number; createdTopic: boolean } | null> {
   const forum = customer.messageThreadId
     ? await getForumStatus(db, system.id, customer.messageThreadId)
     : null;
@@ -402,7 +415,7 @@ async function forwardU2a(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
     await ctx.reply("客服已经关闭对话。如需联系，请利用其他途径联络客服回复和你的对话。", {
       parse_mode: "HTML",
     });
-    return;
+    return null;
   }
 
   let threadId = customer.messageThreadId;
@@ -414,6 +427,7 @@ async function forwardU2a(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
         `${fullName(user)}|${user.id}`.slice(0, 128),
       );
       threadId = topic.message_thread_id;
+      customer.messageThreadId = threadId;
       await setCustomerThread(db, customer.id, threadId);
       await setForumStatus(db, system.id, threadId, "opened", system.groupId);
       createdTopic = true;
@@ -429,73 +443,177 @@ async function forwardU2a(ctx: Context, env: Env, db: AppDb, system: ServiceSyst
           parse_mode: "HTML",
         });
         await notifyOwner(env, db, system, "无法为客户创建话题", detail);
-        return;
+        return null;
       }
       throw error;
     }
   }
+  return { threadId, createdTopic };
+}
 
-  try {
-    if (msg.media_group_id) {
-      try {
-        await queueMedia(env, db, {
-          systemId: system.id,
-          chatId: msg.chat.id,
-          messageId: msg.message_id,
-          mediaGroupId: msg.media_group_id,
-          captionHtml: msg.caption ?? null,
-          direction: "u2a",
-          fromChatId: customer.tgUserId,
-          targetId: system.groupId,
-        });
-      } catch (error) {
-        if (!isDatabaseWriteLimit(error)) throw error;
-        await reportServiceProblem(env, system, "相册未能写入数据库", error);
-        await ctx.api.copyMessage(system.groupId, msg.chat.id, msg.message_id, { message_thread_id: threadId });
-      }
-      if (createdTopic) await notifyNewCustomer(ctx.api, system.groupId, threadId);
-      return;
-    }
-
-    const replyId = msg.reply_to_message
-      ? (await findMapByUserMessage(db, system.id, msg.reply_to_message.message_id))?.groupChatMessageId
-      : undefined;
-    const sent = await ctx.api.copyMessage(system.groupId, msg.chat.id, msg.message_id, {
-      message_thread_id: threadId,
-      reply_to_message_id: replyId,
-    });
+async function deliverCustomerMessage(
+  ctx: Context,
+  env: Env,
+  db: AppDb,
+  system: ServiceSystemRow,
+  customer: ServiceCustomerRow,
+  message: {
+    chatId: number;
+    messageId: number;
+    mediaGroupId?: string;
+    text?: string | null;
+    caption?: string | null;
+    date: number;
+    replyToMessageId?: number;
+  },
+  threadId: number,
+  createdTopic: boolean,
+) {
+  if (message.mediaGroupId) {
     try {
-      await insertMessageMap(db, {
+      await queueMedia(env, db, {
         systemId: system.id,
-        userChatMessageId: msg.message_id,
-        groupChatMessageId: sent.message_id,
-        userId: customer.tgUserId,
-      });
-      await insertChatLog(db, {
-        systemId: system.id,
-        messageThreadId: threadId,
+        chatId: message.chatId,
+        messageId: message.messageId,
+        mediaGroupId: message.mediaGroupId,
+        captionHtml: message.caption ?? message.text ?? null,
         direction: "u2a",
-        fromUserId: customer.tgUserId,
-        fromUsername: customer.tgUsername,
-        messageId: msg.message_id,
-        messageText: msg.text || msg.caption || null,
+        fromChatId: customer.tgUserId,
+        targetId: system.groupId,
       });
     } catch (error) {
-      console.error("u2a record failed after delivery", system.botUsername, error);
-      await reportServiceProblem(env, system, "消息已转发但未能写入数据库", error);
+      if (!isDatabaseWriteLimit(error)) throw error;
+      await reportServiceProblem(env, system, "相册未能写入数据库", error);
+      await ctx.api.copyMessage(system.groupId, message.chatId, message.messageId, { message_thread_id: threadId });
     }
-    await writeTrainingLog(env, {
-      sentAtIso: telegramDateIso(msg.date),
-      botUsername: system.botUsername,
-      groupId: system.groupId,
-      messageThreadId: threadId,
-      messageRole: "customer",
-      text: msg.text || msg.caption || null,
-      senderTgUserId: customer.tgUserId,
-      senderUsername: customer.tgUsername,
-      uniqueKey: `${msg.message_id}-${utcNowIso()}`,
-    });
     if (createdTopic) await notifyNewCustomer(ctx.api, system.groupId, threadId);
+    return;
+  }
+
+  const replyId = message.replyToMessageId
+    ? (await findMapByUserMessage(db, system.id, message.replyToMessageId))?.groupChatMessageId
+    : undefined;
+  const sent = await ctx.api.copyMessage(system.groupId, message.chatId, message.messageId, {
+    message_thread_id: threadId,
+    reply_to_message_id: replyId,
+  });
+  try {
+    await insertMessageMap(db, {
+      systemId: system.id,
+      userChatMessageId: message.messageId,
+      groupChatMessageId: sent.message_id,
+      userId: customer.tgUserId,
+    });
+    await insertChatLog(db, {
+      systemId: system.id,
+      messageThreadId: threadId,
+      direction: "u2a",
+      fromUserId: customer.tgUserId,
+      fromUsername: customer.tgUsername,
+      messageId: message.messageId,
+      messageText: message.text || message.caption || null,
+    });
+  } catch (error) {
+    console.error("u2a record failed after delivery", system.botUsername, error);
+    await reportServiceProblem(env, system, "消息已转发但未能写入数据库", error);
+  }
+  await writeTrainingLog(env, {
+    sentAtIso: telegramDateIso(message.date),
+    botUsername: system.botUsername,
+    groupId: system.groupId,
+    messageThreadId: threadId,
+    messageRole: "customer",
+    text: message.text || message.caption || null,
+    senderTgUserId: customer.tgUserId,
+    senderUsername: customer.tgUsername,
+    uniqueKey: `${message.messageId}-${utcNowIso()}`,
+  });
+  if (createdTopic) await notifyNewCustomer(ctx.api, system.groupId, threadId);
+}
+
+async function deliverPendingAfterVerify(
+  ctx: Context,
+  env: Env,
+  db: AppDb,
+  system: ServiceSystemRow,
+  customer: ServiceCustomerRow,
+) {
+  const user = userFrom(ctx);
+  if (!user) return;
+  const pending = parsePendingMessages(customer.pendingMessageIds);
+  if (!pending.length) {
+    const tip = langCode(ctx.from) === "zh" ? "现在请发送你的消息内容。" : "Please send your message now.";
+    await ctx.reply(tip);
+    return;
+  }
+  const topic = await ensureCustomerTopic(ctx, env, db, system, customer, user);
+  if (!topic) return;
+  let delivered = 0;
+  let first = true;
+  for (const item of pending) {
+    try {
+      await deliverCustomerMessage(
+        ctx,
+        env,
+        db,
+        system,
+        customer,
+        {
+          chatId: customer.tgUserId,
+          messageId: item.messageId,
+          mediaGroupId: item.mediaGroupId,
+          text: item.text,
+          date: item.date,
+        },
+        topic.threadId,
+        first && topic.createdTopic,
+      );
+      delivered += 1;
+      first = false;
+    } catch (error) {
+      console.warn("pending message delivery failed", system.botUsername, item.messageId, error);
+    }
+  }
+  await clearPendingMessages(db, customer.id);
+  if (!delivered) {
+    const tip =
+      langCode(ctx.from) === "zh"
+        ? "验证已通过，但刚才的消息没能转发。现在请再发送一次你的消息内容。"
+        : "Verified, but the previous message could not be forwarded. Please send it again.";
+    await ctx.reply(tip);
+  }
+}
+
+async function forwardU2a(ctx: Context, env: Env, db: AppDb, system: ServiceSystemRow) {
+  const msg = ctx.message;
+  const user = userFrom(ctx);
+  if (!msg || !user) return;
+  const customer = await registerServiceCustomer(db, system.id, user, telegramDateIso(msg.date));
+  if (!(await enforceVerification(ctx, env, db, system, customer))) return;
+  if (!(await enforceRateLimit(ctx, env, db, system, customer))) return;
+
+  const topic = await ensureCustomerTopic(ctx, env, db, system, customer, user);
+  if (!topic) return;
+
+  try {
+    await deliverCustomerMessage(
+      ctx,
+      env,
+      db,
+      system,
+      customer,
+      {
+        chatId: msg.chat.id,
+        messageId: msg.message_id,
+        mediaGroupId: msg.media_group_id,
+        text: msg.text || msg.caption || null,
+        caption: msg.caption ?? null,
+        date: msg.date,
+        replyToMessageId: msg.reply_to_message?.message_id,
+      },
+      topic.threadId,
+      topic.createdTopic,
+    );
   } catch (error) {
     await handleU2aError(ctx, env, db, system, customer, error);
   }

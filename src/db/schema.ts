@@ -35,6 +35,7 @@ export const serviceCustomer = sqliteTable("service_customer", {
   messageThreadId: integer("message_thread_id").notNull().default(0),
   lastBroadcast: text("last_broadcast").notNull().default("-"),
   lastChatAt: text("last_chat_at"),
+  pendingMessageIds: text("pending_message_ids").notNull().default("[]"),
   createdAt: text("created_at"),
   updatedAt: text("updated_at"),
 });

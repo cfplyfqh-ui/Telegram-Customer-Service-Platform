@@ -250,6 +250,48 @@ export async function setVerifyAnswer(db: AppDb, customerId: number, answer: num
     .where(eq(serviceCustomer.id, customerId));
 }
 
+export interface PendingCustomerMessage {
+  messageId: number;
+  mediaGroupId?: string;
+  text?: string | null;
+  date: number;
+}
+
+export function parsePendingMessages(raw: string | null | undefined): PendingCustomerMessage[] {
+  if (!raw) return [];
+  try {
+    const value = JSON.parse(raw) as PendingCustomerMessage[];
+    if (!Array.isArray(value)) return [];
+    return value.filter((item) => Number.isInteger(item?.messageId));
+  } catch {
+    return [];
+  }
+}
+
+export async function appendPendingMessage(
+  db: AppDb,
+  customer: ServiceCustomerRow,
+  message: PendingCustomerMessage,
+) {
+  const pending = parsePendingMessages(customer.pendingMessageIds);
+  if (pending.some((item) => item.messageId === message.messageId)) return pending;
+  pending.push(message);
+  const pendingMessageIds = JSON.stringify(pending.slice(-20));
+  await db
+    .update(serviceCustomer)
+    .set({ pendingMessageIds, updatedAt: utcNowIso() })
+    .where(eq(serviceCustomer.id, customer.id));
+  customer.pendingMessageIds = pendingMessageIds;
+  return pending;
+}
+
+export async function clearPendingMessages(db: AppDb, customerId: number) {
+  await db
+    .update(serviceCustomer)
+    .set({ pendingMessageIds: "[]", updatedAt: utcNowIso() })
+    .where(eq(serviceCustomer.id, customerId));
+}
+
 export async function setLastMessageTime(db: AppDb, customerId: number, unixSeconds: number) {
   await db
     .update(serviceCustomer)
