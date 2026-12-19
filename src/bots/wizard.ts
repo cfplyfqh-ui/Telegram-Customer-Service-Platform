@@ -162,7 +162,6 @@ function helpText() {
     "4. 回到这里，按按钮完成创建。",
     "",
     "创建完成后，客户私聊客服机器人，消息会进入群组里对应的话题。",
-    "熟手仍可使用 /create、/list、/delete、/set_rate、/set_verify。",
   ].join("\n");
 }
 
@@ -847,18 +846,3 @@ export async function cancelWizard(ctx: Context, env: Env) {
   await sendHome(ctx, env, user, db);
 }
 
-export async function openSystemList(ctx: Context, env: Env) {
-  const user = asUser(ctx);
-  if (!user) return;
-  const db = createDb(env.DB);
-  await registerPlatformUser(db, user);
-  await renderList(ctx, env, user, db, 0);
-}
-
-export async function openCreate(ctx: Context, env: Env) {
-  const user = asUser(ctx);
-  if (!user) return;
-  const db = createDb(env.DB);
-  await registerPlatformUser(db, user);
-  await startCreate(ctx, user, db);
-}

@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { Bot } from "grammy";
 import type { Env } from "../env";
-import { initPlatformBot, resetServiceWebhooks, setupServiceWebhook } from "../bots/platform";
+import { initPlatformBot, resetServiceWebhooks, setupServiceWebhook, updatePlatformCommands } from "../bots/platform";
 import { createDb, deleteSystem, updateSystemRate, updateSystemVerify, updateSystemWebhook } from "../db/repo";
 import { listNotices, notifyConfig, reportProblem, saveNotifyConfig } from "../notify";
 import { deleteWebhook, errorText, missingWebhookMessage, missingWebhookSecretMessage } from "../telegram";
@@ -139,6 +139,10 @@ export function mountAdmin(admin: Hono<{ Bindings: Env }>): void {
     const form = await c.req.parseBody();
     const action = String(form.action ?? "save");
     try {
+      if (action === "commands") {
+        const env = await resolveEnv(c.env);
+        return redirectNotice("/admin/settings", await updatePlatformCommands(env));
+      }
       await persistSettings(c.env, form);
       const env = await resolveEnv(c.env);
       if (action === "init") {
@@ -487,6 +491,13 @@ async function settingsForm(env: Env): Promise<string> {
       <button type="submit" name="action" value="save">保存</button>
       <button class="secondary" type="submit" name="action" value="init">保存并初始化平台机器人</button>
       <button class="secondary" type="submit" name="action" value="reset">保存并重置全部客服 Webhook</button>
+    </div>
+  </form>
+  <form class="stack" method="post" action="/admin/settings">
+    <h2>命令菜单</h2>
+    <p class="meta">把平台机器人的命令菜单更新为 /start、/menu、/cancel。旧的创建和管理命令会从菜单中移除。</p>
+    <div class="row">
+      <button class="secondary" type="submit" name="action" value="commands">一键更新命令</button>
     </div>
   </form>`;
 }

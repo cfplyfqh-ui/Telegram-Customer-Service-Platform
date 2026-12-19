@@ -1,20 +1,11 @@
 import { Bot, GrammyError, type Context } from "grammy";
 import type { Env } from "../env";
 import { htmlEscape, isSuperAdmin, webhookBase, type TgUser } from "../env";
-import {
-  createDb,
-  listSystems,
-  registerPlatformUser,
-} from "../db/repo";
+import { createDb, listSystems } from "../db/repo";
 import { errorText, isTransient, missingWebhookMessage, setWebhook } from "../telegram";
 import {
   PLATFORM_ALLOWED_UPDATES,
-  changeSystemRate,
-  changeSystemVerify,
-  createServiceSystem,
   enableBotManagement,
-  loadManagedSystem,
-  removeServiceSystem,
   resetAllServiceWebhooks,
   setupServiceWebhook,
 } from "./ops";
@@ -23,12 +14,16 @@ import {
   handleManagedBotCreated,
   handleWizardCallback,
   handleWizardMessage,
-  openCreate,
   openHome,
-  openSystemList,
 } from "./wizard";
 
 export { setupServiceWebhook };
+
+export const PLATFORM_COMMANDS = [
+  { command: "start", description: "打开主菜单" },
+  { command: "menu", description: "打开主菜单" },
+  { command: "cancel", description: "取消当前操作" },
+];
 
 function asUser(ctx: Context): TgUser | null {
   if (!ctx.from) return null;
@@ -37,6 +32,14 @@ function asUser(ctx: Context): TgUser | null {
 
 function requirePrivate(ctx: Context): boolean {
   return ctx.chat?.type === "private";
+}
+
+export async function updatePlatformCommands(env: Env): Promise<string> {
+  const token = env.PLATFORM_BOT_TOKEN?.trim();
+  if (!token) throw new Error("PLATFORM_BOT_TOKEN 未填写");
+  const bot = new Bot(token);
+  await bot.api.setMyCommands(PLATFORM_COMMANDS);
+  return "平台机器人命令已更新";
 }
 
 export async function initPlatformBot(env: Env): Promise<string> {
@@ -56,16 +59,7 @@ export async function initPlatformBot(env: Env): Promise<string> {
   if (env.PLATFORM_BOT_BIO) {
     await bot.api.setMyShortDescription(env.PLATFORM_BOT_BIO);
   }
-  await bot.api.setMyCommands([
-    { command: "start", description: "打开主菜单" },
-    { command: "menu", description: "打开主菜单" },
-    { command: "cancel", description: "取消当前操作" },
-    { command: "create", description: "用命令创建客服系统" },
-    { command: "list", description: "查看客服系统列表" },
-    { command: "delete", description: "删除客服系统" },
-    { command: "set_rate", description: "设置消息频率" },
-    { command: "set_verify", description: "设置会话验证" },
-  ]);
+  await updatePlatformCommands(env);
   const managed = await enableBotManagement(bot);
   await setWebhook(token, `${base}/platform`, secret, PLATFORM_ALLOWED_UPDATES);
   return managed
@@ -92,8 +86,6 @@ async function resetAllWebhooks(ctx: Context, env: Env) {
 }
 
 export function bindPlatformBot(bot: Bot, env: Env) {
-  const db = createDb(env.DB);
-
   bot.command("start", async (ctx) => {
     if (!requirePrivate(ctx)) {
       await ctx.reply("请私聊平台机器人使用该命令。");
@@ -142,109 +134,6 @@ export function bindPlatformBot(bot: Bot, env: Env) {
     await resetAllWebhooks(ctx, env);
   });
 
-  bot.command("create", async (ctx) => {
-    if (!requirePrivate(ctx)) {
-      await ctx.reply("请私聊平台机器人使用该命令。");
-      return;
-    }
-    const user = asUser(ctx);
-    if (!user) return;
-    await registerPlatformUser(db, user);
-    const args = ctx.match.trim().split(/\s+/).filter(Boolean);
-    if (args.length < 2) {
-      await openCreate(ctx, env);
-      return;
-    }
-    const botToken = args[0];
-    const groupId = Number(args[1]);
-    if (!Number.isInteger(groupId)) {
-      await ctx.reply("group_id 必须是数字", { parse_mode: "HTML" });
-      return;
-    }
-    const created = await createServiceSystem(env, db, { owner: user, botToken, groupId });
-    if (!created.ok) {
-      await ctx.reply(htmlEscape(created.error), { parse_mode: "HTML" });
-      return;
-    }
-    await ctx.reply("客服系统创建成功，Webhook 已启用。请向你的客服机器人发送消息进行测试。");
-  });
-
-  bot.command("list", async (ctx) => {
-    if (!requirePrivate(ctx)) return;
-    await openSystemList(ctx, env);
-  });
-
-  bot.command("delete", async (ctx) => {
-    if (!requirePrivate(ctx)) return;
-    const user = asUser(ctx);
-    if (!user) return;
-    const args = ctx.match.trim().split(/\s+/).filter(Boolean);
-    if (!args.length) {
-      await ctx.reply("用法：/delete <system_id>");
-      return;
-    }
-    const systemId = Number(args[0]);
-    if (!Number.isInteger(systemId)) {
-      await ctx.reply("system_id 必须是数字", { parse_mode: "HTML" });
-      return;
-    }
-    const loaded = await loadManagedSystem(env, db, user, systemId);
-    if (!loaded.ok) {
-      await ctx.reply(loaded.error, { parse_mode: "HTML" });
-      return;
-    }
-    await removeServiceSystem(db, loaded.system);
-    await ctx.reply("客服系统已删除，Webhook 已清理。", { parse_mode: "HTML" });
-  });
-
-  bot.command("set_rate", async (ctx) => {
-    if (!requirePrivate(ctx)) return;
-    const user = asUser(ctx);
-    if (!user) return;
-    const args = ctx.match.trim().split(/\s+/).filter(Boolean);
-    if (args.length < 2) {
-      await ctx.reply("用法：/set_rate <system_id> <seconds>");
-      return;
-    }
-    const systemId = Number(args[0]);
-    const seconds = Number(args[1]);
-    if (!Number.isInteger(systemId) || !Number.isInteger(seconds)) {
-      await ctx.reply("参数必须是数字", { parse_mode: "HTML" });
-      return;
-    }
-    const loaded = await loadManagedSystem(env, db, user, systemId);
-    if (!loaded.ok) {
-      await ctx.reply(loaded.error, { parse_mode: "HTML" });
-      return;
-    }
-    await changeSystemRate(db, loaded.system.id, seconds);
-    await ctx.reply("已更新消息频率限制。", { parse_mode: "HTML" });
-  });
-
-  bot.command("set_verify", async (ctx) => {
-    if (!requirePrivate(ctx)) return;
-    const user = asUser(ctx);
-    if (!user) return;
-    const args = ctx.match.trim().split(/\s+/).filter(Boolean);
-    if (args.length < 2) {
-      await ctx.reply("用法：/set_verify <system_id> <on|off>");
-      return;
-    }
-    const systemId = Number(args[0]);
-    if (!Number.isInteger(systemId)) {
-      await ctx.reply("参数必须是数字", { parse_mode: "HTML" });
-      return;
-    }
-    const loaded = await loadManagedSystem(env, db, user, systemId);
-    if (!loaded.ok) {
-      await ctx.reply(loaded.error, { parse_mode: "HTML" });
-      return;
-    }
-    const enabled = ["on", "true", "1"].includes(args[1].toLowerCase());
-    await changeSystemVerify(db, loaded.system.id, enabled);
-    await ctx.reply("已更新会话验证开关。", { parse_mode: "HTML" });
-  });
-
   bot.on("callback_query:data", async (ctx) => {
     await handleWizardCallback(ctx, env);
   });
@@ -255,7 +144,10 @@ export function bindPlatformBot(bot: Bot, env: Env) {
   });
 
   bot.on("message", async (ctx) => {
-    await handleWizardMessage(ctx, env);
+    if (await handleWizardMessage(ctx, env)) return;
+    if (ctx.chat?.type === "private" && ctx.message.text?.startsWith("/")) {
+      await ctx.reply("请发送 /start 打开主菜单。");
+    }
   });
 
   bot.catch(async (err) => {
